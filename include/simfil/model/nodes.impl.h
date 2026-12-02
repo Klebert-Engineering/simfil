@@ -150,18 +150,19 @@ uint32_t BaseObject<ModelType, ModelNodeType>::size() const
 template <class ModelType, class ModelNodeType>
 ModelNode::Ptr BaseObject<ModelType, ModelNodeType>::get(const StringId& field) const
 {
-    ModelNode::Ptr result;
+    ModelNodeAddress address;
     storage_->iterate(
         members_,
-        [&field, &result, this](auto&& member)
+        [&](auto&& member)
         {
             if (detail::objectFieldName(member) == field) {
-                result = ModelNode::Ptr::make(model_, detail::objectFieldNode(member));
+                address = detail::objectFieldNode(member);
                 return false;
             }
             return true;
         });
-    return result;
+    // Materialize the owning wrapper only once, after finding the first match.
+    return address ? ModelNode::Ptr::make(model_, address) : ModelNode::Ptr{};
 }
 
 template <class ModelType, class ModelNodeType>

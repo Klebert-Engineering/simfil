@@ -11,6 +11,7 @@ add_executable(test.simfil
   schema-node.cpp
   schema-append-checkpoint.cpp
   string-pool.cpp
+  field-stream.cpp
   arena.cpp
   error.cpp
   value.cpp

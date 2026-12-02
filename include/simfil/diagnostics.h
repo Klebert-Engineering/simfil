@@ -35,6 +35,7 @@ public:
     struct FieldExprData
     {
         SourceLocation location;
+        /** Successful lookups, not emitted values: a multi-valued field still hits once per parent. */
         std::uint32_t hits = 0;
         std::uint32_t evaluations = 0;
         std::string name;

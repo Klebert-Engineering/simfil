@@ -17,6 +17,7 @@
 #include "src/expected.h"
 #include <algorithm>
 #include <memory>
+#include <optional>
 #include <ranges>
 
 namespace simfil
@@ -111,6 +112,38 @@ struct CountedResultFn : ResultFn
         return status;
     }
 };
+
+/**
+ * Bridge a named model lookup to the expression's result stream. A model
+ * callback has only a stop flag, so keep the consumer's actual error or Stop.
+ * The caller owns missing-value semantics: a wildcard skips an absent member
+ * while a standalone field supplies null (or undef during compilation).
+ */
+template <class Emit, class Missing>
+auto visitQueryField(ModelNode const& parent, StringId field, Emit&& emit, Missing&& missing,
+                     Diagnostics::FieldExprData* diag = nullptr) -> tl::expected<Result, Error>
+{
+    bool found = false;
+    std::optional<Error> error;
+    auto complete = parent.iterateField(field, ModelNode::IterLambda([&](ModelNode const& child) {
+        if (diag) {
+            ++diag->hits;
+            diag = nullptr;
+        }
+        found = true;
+        auto result = emit(child);
+        if (!result) {
+            error = std::move(result).error();
+            return false;
+        }
+        return *result == Result::Continue;
+    }));
+    if (error)
+        return tl::unexpected(std::move(*error));
+    if (!found)
+        return missing();
+    return complete ? Result::Continue : Result::Stop;
+}
 
 auto boolify(const Value& v) -> bool
 {
@@ -474,17 +507,13 @@ auto FieldExpr::ieval(Context ctx, Value&& val, const ResultFn& res) const -> tl
            is no field with that name. */
         return res(ctx, Value::null());
 
-    /* Enter sub-node */
-    if (auto sub = val.node()->get(nameId)) {
-        if (diag)
-            diag->hits++;
-        return res(ctx, ctx.runtime ? ctx.runtime->fieldValue(id(), name_, *val.node(), *sub)
-            : Value::field(*val.node(), *sub, nameId));
-    }
-
-    if (ctx.phase == Context::Phase::Compilation)
-        return res(ctx, Value::undef());
-    return res(ctx, Value::null());
+    auto const& parent = *val.node();
+    return visitQueryField(parent, nameId, [&](ModelNode const& child) {
+        return res(ctx, ctx.runtime ? ctx.runtime->fieldValue(id(), name_, parent, child)
+                                    : Value::field(parent, child, nameId));
+    }, [&] {
+        return res(ctx, ctx.phase == Context::Phase::Compilation ? Value::undef() : Value::null());
+    }, diag);
 }
 
 void FieldExpr::accept(ExprVisitor& v) const
@@ -609,8 +638,7 @@ auto SubscriptExpr::ieval(Context ctx, const Value& val, const ResultFn& ores) c
         return index_->eval(ctx, val, LambdaResultFn([this, &res, &lval](Context ctx, const Value& ival) -> tl::expected<Result, Error> {
             /* Field subscript */
             if (lval.node()) {
-                ModelNode::Ptr node;
-                StringId field = StringPool::Empty;
+                auto const& parent = *lval.node();
 
                 /* Array subscript */
                 if (ival.isa(ValueType::Int)) {
@@ -618,31 +646,30 @@ auto SubscriptExpr::ieval(Context ctx, const Value& val, const ResultFn& ores) c
                     // Custom model nodes may throw for invalid indices. Keep
                     // query bounds handling outside at(), including inside
                     // noexcept result callbacks.
-                    if (index < 0 || static_cast<uint64_t>(index) >= lval.node()->size())
+                    if (index < 0 || static_cast<uint64_t>(index) >= parent.size())
                         return Result::Continue;
-                    node = lval.node()->at(index);
+                    if (auto node = parent.at(index))
+                        return res(ctx, Value::at(parent, *node, index));
+                    return Result::Continue;
                 }
                 /* String subscript */
                 else if (ival.isa(ValueType::String)) {
                     auto key = ival.as<ValueType::String>();
-                    field = ctx.env->strings()->get(key);
-                    if (field)
-                        node = lval.node()->get(field);
+                    if (auto field = ctx.env->strings()->get(key)) {
+                        return visitQueryField(parent, field, [&](ModelNode const& child) {
+                            return res(ctx, Value::field(parent, child, field));
+                        }, [] { return Result::Continue; });
+                    }
+                    // A missing member is a normal lookup miss, not an invalid string index.
+                    return Result::Continue;
                 }
-
-                if (node)
-                    return res(ctx, ival.isa(ValueType::Int)
-                        ? Value::at(*lval.node(), *node, ival.as<ValueType::Int>())
-                        : Value::field(*lval.node(), *node, field));
-                else
-                    ctx.env->warn("Invalid subscript index type "s + valueType2String(ival.type), this->toString());
+                ctx.env->warn("Invalid subscript index type "s + valueType2String(ival.type), this->toString());
+                return Result::Continue;
             } else {
                 auto v = BinaryOperatorDispatcher<OperatorSubscript>::dispatch(lval, ival);
                 TRY_EXPECTED(v);
                 return res(ctx, std::move(v.value()));
             }
-
-            return Result::Continue;
         }));
     }));
     TRY_EXPECTED(r);
@@ -1634,17 +1661,10 @@ struct WildcardFieldExpr::Traversal
         if (!directFieldPossible || (maxDepth > 0 && depth == 0))
             return Result::Continue;
 
-        auto sub = val.get(field);
-        if (!sub)
-            return Result::Continue;
-
-        if (diag)
-            diag->hits++;
-
-        auto result = res(ctx, ctx.runtime ? ctx.runtime->fieldValue(expr.id(), expr.name_, val, *sub)
-            : Value::field(val, *sub, field));
-        TRY_EXPECTED(result);
-        return *result;
+        return visitQueryField(val, field, [&](ModelNode const& child) {
+            return res(ctx, ctx.runtime ? ctx.runtime->fieldValue(expr.id(), expr.name_, val, child)
+                                        : Value::field(val, child, field));
+        }, [] { return Result::Continue; }, diag);
     }
 
     [[nodiscard]] auto iterateObjectFields(ModelNode const& val,

@@ -138,6 +138,22 @@ model.addRoot(obj);
 - `keyAt(int64_t)` returns the field name associated with an index, which is particularly useful when iterating objects.
 - `size()` reports either the number of elements (arrays, objects) or zero (for scalars).
 - `iterate(IterCallback)` visits each resolved child node in turn and is used by wildcard expressions and completion.
+- `iterateField(StringId, IterCallback)` supplies the query results for one name. Its default calls `get` once: a duplicate-key object still selects its first member, and an array-valued member is not unpacked.
+
+Override `iterateField` on the **parent** to expose an ordered virtual field.
+Call the visitor once per present reading, even for equal or zero values. Stop
+immediately if it returns false; an empty field completes without calling it.
+Delegate other names to the resolved node base implementation. If the parent
+publishes a schema, declare the field there so wildcard pruning can find it.
+The evaluator handles missing results, scalar schema provenance, diagnostics
+and consumer errors. An overlay forwards an unshadowed stream; an override replaces it
+entirely. Structural navigation, native copying and JSON export still use the
+ordinary node representation. Rebuild native consumers when adding this virtual
+to an existing binary installation; the serialized model format is unchanged.
+
+Run the `[model.field-stream]` tests for the provider contract. The hidden
+Release benchmark `[.perf.field-access]` measures named, computed and wildcard
+lookups on ordinary objects alongside indexed array access.
 
 Most concrete nodes do not implement these functions directly. Instead, they inherit from `ModelNodeBase`, which stores the `ScalarValueType` payload and provides default implementations that return empty results. The intermediate template `MandatoryDerivedModelNodeBase<ModelType>` builds on this by providing a strongly typed `model()` accessor that returns a reference to the underlying `Model`/`ModelPool` subclass. All node types that need to call back into their pool (for example, to allocate children) derive from this template.
 
