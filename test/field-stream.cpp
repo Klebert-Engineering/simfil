@@ -89,6 +89,7 @@ TEST_CASE("Virtual named fields yield ordered results without changing structura
     auto graph = std::make_shared<SchemaPool>();
     auto inherited = graph->newScalarType(SchemaType::Kind::Float);
     auto explicitType = graph->newScalarType(SchemaType::Kind::Float);
+    REQUIRE(inherited.id() != explicitType.id());
     auto rowType = graph->newObjectType();
     rowType.addField("reading", inherited);
     auto rootType = graph->newObjectType();
@@ -161,6 +162,12 @@ TEST_CASE("Virtual named fields yield ordered results without changing structura
             REQUIRE(values.front().isa(ValueType::Array));
             CHECK(values.front().node()->addr() == readings->addr());
         }
+        std::string const longName(64, 'x');
+        REQUIRE(storage->addField(longName, 7.0));
+        REQUIRE(root->addField("longKey", std::string_view(longName)));
+        auto byLongKey = evaluate(env, *root, "ordinary[longKey]");
+        REQUIRE(byLongKey.size() == 1);
+        CHECK(byLongKey.front().as<ValueType::Float>() == 7.0);
         CHECK(pool->visits == 0);
     }
 

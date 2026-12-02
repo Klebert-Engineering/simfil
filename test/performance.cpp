@@ -138,6 +138,8 @@ static auto joined_result(const ModelPoolPtr& model, std::string_view query)
 
 TEST_CASE("Ordinary object and array field access", "[.perf.field-access]")
 {
+    if (RUNNING_ON_VALGRIND)
+        SKIP("Skipping benchmarks when running under valgrind");
     auto model = std::make_shared<ModelPool>();
     constexpr int64_t rows = 2048;
     auto root = model->newArray(rows);

@@ -16,9 +16,11 @@
 #include "fmt/ranges.h"
 #include "src/expected.h"
 #include <algorithm>
+#include <cstddef>
 #include <memory>
 #include <optional>
 #include <ranges>
+#include <type_traits>
 
 namespace simfil
 {
@@ -119,8 +121,8 @@ struct CountedResultFn : ResultFn
  * The caller owns missing-value semantics: a wildcard skips an absent member
  * while a standalone field supplies null (or undef during compilation).
  */
-template <class Emit, class Missing>
-auto visitQueryField(ModelNode const& parent, StringId field, Emit&& emit, Missing&& missing,
+template <class Emit, class Missing = std::nullptr_t>
+auto visitQueryField(ModelNode const& parent, StringId field, Emit&& emit, Missing missing = nullptr,
                      Diagnostics::FieldExprData* diag = nullptr) -> tl::expected<Result, Error>
 {
     bool found = false;
@@ -130,7 +132,8 @@ auto visitQueryField(ModelNode const& parent, StringId field, Emit&& emit, Missi
             ++diag->hits;
             diag = nullptr;
         }
-        found = true;
+        if constexpr (!std::is_null_pointer_v<Missing>)
+            found = true;
         auto result = emit(child);
         if (!result) {
             error = std::move(result).error();
@@ -140,8 +143,11 @@ auto visitQueryField(ModelNode const& parent, StringId field, Emit&& emit, Missi
     }));
     if (error)
         return tl::unexpected(std::move(*error));
-    if (!found)
-        return missing();
+    // Wildcards and subscripts already handle an empty traversal at their outer boundary.
+    if constexpr (!std::is_null_pointer_v<Missing>) {
+        if (!found)
+            return missing();
+    }
     return complete ? Result::Continue : Result::Stop;
 }
 
@@ -637,8 +643,8 @@ auto SubscriptExpr::ieval(Context ctx, const Value& val, const ResultFn& ores) c
     auto r = left_->eval(ctx, val, LambdaResultFn([this, &val, &res](Context ctx, const Value& lval) {
         return index_->eval(ctx, val, LambdaResultFn([this, &res, &lval](Context ctx, const Value& ival) -> tl::expected<Result, Error> {
             /* Field subscript */
-            if (lval.node()) {
-                auto const& parent = *lval.node();
+            if (auto* parentNode = lval.node()) {
+                auto const& parent = *parentNode;
 
                 /* Array subscript */
                 if (ival.isa(ValueType::Int)) {
@@ -654,11 +660,11 @@ auto SubscriptExpr::ieval(Context ctx, const Value& val, const ResultFn& ores) c
                 }
                 /* String subscript */
                 else if (ival.isa(ValueType::String)) {
-                    auto key = ival.as<ValueType::String>();
-                    if (auto field = ctx.env->strings()->get(key)) {
+                    // Both the key bytes and the dictionary outlive this synchronous lookup.
+                    if (auto field = ctx.env->stringPool->get(ival.stringView())) {
                         return visitQueryField(parent, field, [&](ModelNode const& child) {
                             return res(ctx, Value::field(parent, child, field));
-                        }, [] { return Result::Continue; });
+                        });
                     }
                     // A missing member is a normal lookup miss, not an invalid string index.
                     return Result::Continue;
@@ -1664,7 +1670,7 @@ struct WildcardFieldExpr::Traversal
         return visitQueryField(val, field, [&](ModelNode const& child) {
             return res(ctx, ctx.runtime ? ctx.runtime->fieldValue(expr.id(), expr.name_, val, child)
                                         : Value::field(val, child, field));
-        }, [] { return Result::Continue; }, diag);
+        }, nullptr, diag);
     }
 
     [[nodiscard]] auto iterateObjectFields(ModelNode const& val,
