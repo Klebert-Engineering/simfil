@@ -35,6 +35,23 @@ auto Value::schemaType() const -> SchemaType
     return {};
 }
 
+auto Value::toModelNode(ModelConstPtr const& owner, uint32_t scalarIndex) const -> ModelNode::Ptr
+{
+    if (auto existing = nodePtr())
+        return *existing;
+    if (!owner)
+        throw std::invalid_argument("A scalar or undefined node needs an owning model");
+    if (type == ValueType::Undef)
+        return ModelNode::Ptr::make(owner, ModelNodeAddress{Model::Undefined});
+    if (!ModelNodeAddress::checkIndex(scalarIndex))
+        throw std::out_of_range("Scalar index exceeds the model node address range");
+
+    auto payload = getScalar();
+    if (auto borrowed = std::get_if<std::string_view>(&payload))
+        payload = std::string(*borrowed);
+    return ModelNode::Ptr::make(owner, ModelNodeAddress{Model::Scalar, scalarIndex}, std::move(payload));
+}
+
 auto Value::withSchemaType(SchemaType typeRef) const -> Value
 {
     // Flags are intrinsically typed, so annotation cannot change their interpretation.

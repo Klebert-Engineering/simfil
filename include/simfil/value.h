@@ -586,6 +586,16 @@ public:
         return std::get_if<ModelNode::Ptr>(&value);
     }
 
+    /**
+     * Expose an evaluation result through the model's structural read API.
+     * Objects and arrays retain their original node and owner. For a primitive,
+     * the caller provides the owner and scalar index used to resolve its schema.
+     * For example, an overlay uses the field's StringId to recover its annotation.
+     * Undefined has its own node. Transient expression objects have no model
+     * payload and use the same null representation as getScalar().
+     */
+    [[nodiscard]] auto toModelNode(ModelConstPtr const& owner, uint32_t scalarIndex) const -> ModelNode::Ptr;
+
     ModelNode const* node() const noexcept
     {
         if (auto ptr = nodePtr(); ptr)

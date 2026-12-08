@@ -153,7 +153,7 @@ ModelNode::Ptr BaseObject<ModelType, ModelNodeType>::get(const StringId& field) 
     ModelNodeAddress address;
     storage_->iterate(
         members_,
-        [&](auto&& member)
+        [&field, &address](auto&& member)
         {
             if (detail::objectFieldName(member) == field) {
                 address = detail::objectFieldNode(member);

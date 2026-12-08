@@ -48,10 +48,6 @@ public:
     [[nodiscard]] StringId keyAt(int64_t i) const override;
     [[nodiscard]] uint32_t size() const override;
     [[nodiscard]] bool iterate(IterCallback const& cb) const override;
-
-private:
-    /** Retain the exact source node or expose a scalar at its overlay key. */
-    auto overrideNode(StringId key, Value const& value) const -> ModelNode::Ptr;
 };
 
 }
