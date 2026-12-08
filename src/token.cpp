@@ -375,10 +375,8 @@ template<typename Number = double>
 Number decimalValue(std::string_view text)
 {
     Number value{};
-    const auto first = text.data();
-    const auto last = first + text.size();
-    if constexpr (requires { std::from_chars(first, last, value); }) {
-        if (std::from_chars(first, last, value).ec == std::errc{})
+    if constexpr (requires(const char* first, const char* last) { std::from_chars(first, last, value); }) {
+        if (std::from_chars(text.data(), text.data() + text.size(), value).ec == std::errc{})
             return value;
     }
 
