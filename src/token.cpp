@@ -368,22 +368,27 @@ std::optional<Token> scanStringLiteral(Scanner& s, bool allowUnfinishedString)
 
 /** Convert an entire decimal mantissa and exponent in one rounding step.
  * Serializing a finite double with a shortest decimal spelling must round-trip
- * even at the ends of its range. Preserve the existing infinity/zero results
- * for out-of-range literals; the slow stream path only sees those extremes.
+ * even at the ends of its range. Older libc++ releases implement from_chars
+ * only for integers. A classic-locale stream also handles decimal extremes.
  */
-double decimalValue(std::string_view text)
+template<typename Number = double>
+Number decimalValue(std::string_view text)
 {
-    double value = 0;
-    if (auto parsed = std::from_chars(text.data(), text.data() + text.size(), value);
-        parsed.ec != std::errc::result_out_of_range)
-        return value;
-    std::istringstream extreme{std::string(text)};
-    extreme.imbue(std::locale::classic());
-    extreme >> value;
+    Number value{};
+    const auto first = text.data();
+    const auto last = first + text.size();
+    if constexpr (requires { std::from_chars(first, last, value); }) {
+        if (std::from_chars(first, last, value).ec == std::errc{})
+            return value;
+    }
+
+    std::istringstream input{std::string(text)};
+    input.imbue(std::locale::classic());
+    input >> value;
     // libc++ sets failbit for both overflow and underflow. The extracted value
     // still distinguishes a rounded zero from an overflow clamped to max().
-    if (value == std::numeric_limits<double>::max())
-        return std::numeric_limits<double>::infinity();
+    if (input.fail() && value == std::numeric_limits<Number>::max())
+        return std::numeric_limits<Number>::infinity();
     return value;
 }
 
@@ -447,9 +452,11 @@ std::optional<Token> scanNumber(Scanner& s)
         return {};
     }
     if (floating) {
-        auto spelling = s.orig_.substr(begin, s.pos() - begin);
-        if (base == 10)
-            return Token(Token::FLOAT, decimalValue(spelling), begin, s.pos());
+        if (base == 10) {
+            // An empty or zero exponent leaves the mantissa unchanged.
+            auto end = nonzeroExponent ? s.pos() : mantissaEnd;
+            return Token(Token::FLOAT, decimalValue(s.orig_.substr(begin, end - begin)), begin, s.pos());
+        }
         // Binary whole numbers may also carry a decimal exponent.
         auto suffix = s.orig_.substr(mantissaEnd, s.pos() - mantissaEnd);
         auto mantissa = static_cast<double>(n);

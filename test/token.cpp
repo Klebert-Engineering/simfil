@@ -68,6 +68,8 @@ TEST_CASE("Tokenize floats", "[token.float]") {
     /* SCI */
     REQUIRE(asFloat("0.e0") == 0.);
     REQUIRE(asFloat("1.e0") == 1.);
+    REQUIRE(asFloat("1.25e") == 1.25);
+    REQUIRE(asFloat("1.25e+") == 1.25);
     REQUIRE(asFloat(".1e0") == .1);
     REQUIRE(asInt("1e0")    == 1);
     REQUIRE(asFloat("1e1")  == 10.);
@@ -80,6 +82,7 @@ TEST_CASE("Tokenize floats", "[token.float]") {
     REQUIRE(asFloat("2e-324") == 0.);
     REQUIRE(asFloat("3e-324") == std::numeric_limits<double>::denorm_min());
     REQUIRE(asFloat("1.7976931348623157e308") == std::numeric_limits<double>::max());
+    REQUIRE(asFloat("1.7976931348623159e308") == std::numeric_limits<double>::infinity());
     REQUIRE(asFloat("1e-5") == 0.00001);
 }
 
