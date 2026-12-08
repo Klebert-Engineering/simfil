@@ -23,7 +23,8 @@ jobs:
     - name: Build
       run: |
         mkdir build
-        cmake . -B build -GNinja -DSIMFIL_FPIC=YES -DSIMFIL_SHARED=NO
+        cmake . -B build -GNinja -DSIMFIL_FPIC=YES -DSIMFIL_SHARED=NO \
+          -DCMAKE_CXX_FLAGS="-include $GITHUB_WORKSPACE/test/helgrind-pthread.h"
         cmake --build build
     - name: Run CTest
       working-directory: build/test
