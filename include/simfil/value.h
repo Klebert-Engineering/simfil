@@ -341,6 +341,9 @@ public:
     /** Return this value's exact retained type, including intrinsic mask identity. */
     auto schemaType() const -> SchemaType;
 
+    /** Return a SIMFIL source literal for a plain scalar, retaining its type on reparse. */
+    [[nodiscard]] auto queryLiteral() const -> tl::expected<std::string, Error>;
+
     /** Resolve a symbolic literal from this value's exact type, never from its raw numeric code. */
     auto namedValue(std::string_view name) const -> tl::expected<Value, Error>;
 

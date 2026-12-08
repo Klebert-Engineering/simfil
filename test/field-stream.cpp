@@ -248,3 +248,70 @@ TEST_CASE("Virtual named fields yield ordered results without changing structura
     }
 }
 } // namespace
+
+TEST_CASE("Transported query constants follow SIMFIL name resolution", "[query.constants]")
+{
+    using namespace simfil;
+    Environment opts(Environment::WithNewStringCache);
+    opts.constants.insert_or_assign("Road", Value::t());
+    opts.constants.insert_or_assign("count", Value::make(int64_t{2}));
+    opts.constants.insert_or_assign("road-kind", Value::make(std::string("turn\\\"left")));
+    auto expanded = specializeQueryConstants(opts,
+        R"(ROAD and props.Road and count(values) == count and 'Road' != re"road" and road\-kind == name)");
+    REQUIRE(expanded);
+    CHECK(*expanded == R"(true and props.Road and count(values) == 2 and 'Road' != re"road" and "turn\\\"left" == name)");
+    REQUIRE_FALSE(specializeQueryConstants(opts, "Road and ("));
+    // The fold to true comes from the same resolver used by server-side compilation.
+    auto pool = std::make_shared<ModelPool>();
+    auto root = pool->newObject();
+    auto props = pool->newObject();
+    REQUIRE(props->addField("Road", pool->newSmallValue(false)));
+    REQUIRE(root->addField("props", props));
+    Environment runtime(pool->strings());
+    runtime.constants.insert_or_assign("Road", Value::t());
+    Environment unbound(pool->strings());
+    for (auto query : {"road", "props.Road", "props{Road}", "props.(Road)", "props[Road]", "any(Road, props.Road)", "_.Road"}) {
+        CAPTURE(query);
+        auto source = specializeQueryConstants(runtime, query);
+        REQUIRE(source);
+        auto original = evaluate(runtime, *root, query);
+        auto transported = evaluate(unbound, *root, *source);
+        REQUIRE(transported.size() == original.size());
+        for (size_t n = 0; n < original.size(); ++n) {
+            CHECK(transported[n].type == original[n].type);
+            CHECK(transported[n].toString() == original[n].toString());
+        }
+    }
+}
+
+
+TEST_CASE("Transported literals retain value and scalar type", "[query.constants]")
+{
+    using namespace simfil;
+    auto pool = std::make_shared<ModelPool>();
+    auto root = pool->newObject();
+    Environment env(pool->strings());
+    for (auto const& scalar : {
+        Value::null(), Value::f(), Value::make(std::numeric_limits<int64_t>::min()),
+        Value::make(std::numeric_limits<int64_t>::max()), Value::make(-1.0), Value::make(-0.0),
+        Value::make(0.01008), Value::make(1e-20), Value::make(1e+20),
+        Value::make(std::numeric_limits<double>::denorm_min()), Value::make(std::numeric_limits<double>::max()),
+        Value::make(std::string("quote\" slash\\ tab\t")),
+        Value::make(ByteArray{"abc"})}) {
+        auto literal = scalar.queryLiteral();
+        REQUIRE(literal);
+        CAPTURE(*literal);
+        auto result = evaluate(env, *root, *literal);
+        REQUIRE(result.size() == 1);
+        CHECK(result.front().type == scalar.type);
+        if (scalar.type == ValueType::Float) {
+            CHECK(result.front().as<ValueType::Float>() == scalar.as<ValueType::Float>());
+            CHECK(std::signbit(result.front().as<ValueType::Float>()) == std::signbit(scalar.as<ValueType::Float>()));
+        } else {
+            CHECK(result.front().toString() == scalar.toString());
+        }
+    }
+    CHECK_FALSE(Value::make(std::numeric_limits<double>::infinity()).queryLiteral());
+    CHECK_FALSE(Value::undef().queryLiteral());
+    CHECK_FALSE(Value::field(root).queryLiteral());
+}

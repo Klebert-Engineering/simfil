@@ -1,7 +1,10 @@
 #include "simfil/value.h"
+#include "simfil/token.h"
 #include "simfil/model/model.h"
 #include "simfil/model/schema-pool.h"
 #include <fmt/format.h>
+#include <cmath>
+#include <limits>
 
 namespace simfil
 {
@@ -50,6 +53,34 @@ auto Value::toModelNode(ModelConstPtr const& owner, uint32_t scalarIndex) const 
     if (auto borrowed = std::get_if<std::string_view>(&payload))
         payload = std::string(*borrowed);
     return ModelNode::Ptr::make(owner, ModelNodeAddress{Model::Scalar, scalarIndex}, std::move(payload));
+}
+
+auto Value::queryLiteral() const -> tl::expected<std::string, Error>
+{
+    if (schemaType())
+        return tl::unexpected<Error>(Error::InvalidType, "A query literal cannot retain a model schema type");
+    switch (type) {
+    case ValueType::Null: return "null"s;
+    case ValueType::Bool: return as<ValueType::Bool>() ? "true"s : "false"s;
+    case ValueType::Int: {
+        auto n = as<ValueType::Int>();
+        if (n == std::numeric_limits<int64_t>::min())
+            return "(-9223372036854775807 - 1)"s;
+        return n < 0 ? fmt::format("({})", n) : fmt::format("{}", n);
+    }
+    case ValueType::Float: {
+        auto n = as<ValueType::Float>();
+        if (!std::isfinite(n))
+            return tl::unexpected<Error>(Error::InvalidType, "A query literal requires a finite number");
+        auto str = fmt::format("{}", n);
+        if (str.find_first_of(".eE") == std::string::npos)
+            str += ".0";
+        return std::signbit(n) ? "(" + str + ")" : str;
+    }
+    case ValueType::String: return quoteStringLiteral(stringView());
+    case ValueType::Bytes: return as<ValueType::Bytes>().toLiteral();
+    default: return tl::unexpected<Error>(Error::InvalidType, "This value has no SIMFIL source literal");
+    }
 }
 
 auto Value::withSchemaType(SchemaType typeRef) const -> Value

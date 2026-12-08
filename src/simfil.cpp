@@ -101,39 +101,11 @@ static auto schemaLookupName(const Expr& expr) -> std::optional<std::string>
 }
 
 /**
- * Return true when a parsed string constant came from a named environment constant.
- *
- * The parser substitutes environment constants before schema rewriting. Looking only
- * at the resulting ConstExpr would therefore mistake string-valued bindings for
- * unquoted schema shorthand.
- */
-static auto isEnvironmentConstantReference(
-    const Environment& env,
-    const Expr& expr,
-    std::string_view query) -> bool
-{
-    auto const* constant = dynamic_cast<const ConstExpr*>(&expr);
-    if (!constant)
-        return false;
-
-    auto const loc = constant->sourceLocation();
-    if (loc.size == 0 || loc.offset + loc.size > query.size())
-        return false;
-
-    auto const token = query.substr(loc.offset, loc.size);
-    if (token.empty() || token.front() == '"' || token.front() == '\'')
-        return false;
-
-    return env.findConstant(std::string(token)) != nullptr;
-}
-
-/**
  * Return names eligible for operand rewrites. Quoted string literals stay
  * values; unquoted words are parsed as fields and may be reinterpreted by
  * schema metadata below.
  */
 static auto schemaOperandShorthandName(
-    const Environment& env,
     const Expr& expr,
     std::string_view query) -> std::optional<std::string>
 {
@@ -144,7 +116,7 @@ static auto schemaOperandShorthandName(
     if (auto const* constant = dynamic_cast<const ConstExpr*>(&expr)) {
         // Named constants have already won parser name resolution and must not
         // be reinterpreted from their string value as schema shorthand.
-        if (isEnvironmentConstantReference(env, expr, query)) {
+        if (dynamic_cast<NamedConstantExpr const*>(&expr)) {
             return std::nullopt;
         }
         auto const loc = constant->sourceLocation();
@@ -267,8 +239,6 @@ static auto expressionForSchemaPathAlternatives(
  * Rewrite a single field/enum query by using schema metadata as source of truth.
  */
 static auto rewriteStandaloneNameBySchema(
-    Environment& env,
-    std::string_view query,
     ExprPtr expr,
     SchemaType rootSchema) -> expected<ExprPtr, Error>
 {
@@ -276,7 +246,7 @@ static auto rewriteStandaloneNameBySchema(
         return expr;
 
     // Environment constants have parser-level precedence over schema aliases.
-    if (isEnvironmentConstantReference(env, *expr, query))
+    if (dynamic_cast<NamedConstantExpr const*>(expr.get()))
         return expr;
 
     auto name = schemaLookupName(*expr);
@@ -348,7 +318,7 @@ static auto rewriteOperandShorthandBySchema(
     auto const entersPath = insidePath || dynamic_cast<const PathExpr*>(expr.get()) != nullptr;
     if (auto comparison = dynamic_cast<ComparisonExprBase*>(expr.get())) {
         for (auto side : {1u, 0u}) {
-            auto name = schemaOperandShorthandName(env, *comparison->childAt(side), query);
+            auto name = schemaOperandShorthandName(*comparison->childAt(side), query);
             if (!name)
                 continue;
             auto field = stringIdForSchemaLookup(rootSchema, *name);
@@ -376,7 +346,7 @@ static auto rewriteOperandShorthandBySchema(
         }
     }
     if (!isRoot && !insidePath) {
-        if (auto name = schemaOperandShorthandName(env, *expr, query)) {
+        if (auto name = schemaOperandShorthandName(*expr, query)) {
             if (auto stringId = stringIdForSchemaLookup(rootSchema, *name)) {
                 if (auto root = rootSchema) {
                     auto paths = root.scalarFieldPathsForSymbol(*stringId);
@@ -1481,7 +1451,7 @@ public:
         } else if (!p.ctx.inPath) {
             /* Constant */
             if (auto constant = p.env->findConstant(word)) {
-                return std::make_unique<ConstExpr>(*constant, t);
+                return std::make_unique<NamedConstantExpr>(*constant, t);
             }
         }
 
@@ -1532,7 +1502,7 @@ public:
         } else if (!p.ctx.inPath) {
             /* Constant */
             if (auto constant = p.env->findConstant(word)) {
-                return std::make_unique<ConstExpr>(*constant, t);
+                return std::make_unique<NamedConstantExpr>(*constant, t);
             }
         }
 
@@ -1789,8 +1759,6 @@ auto compile(Environment& env, std::string_view query, CompileOptions options) -
 
         if (options.rewriteMode == RewriteMode::Schema && bool(options.rootSchema)) {
             root = rewriteStandaloneNameBySchema(
-                env,
-                query,
                 std::move(*root),
                 options.rootSchema);
             TRY_EXPECTED(root);
@@ -1987,22 +1955,56 @@ auto standaloneQuerySymbol(Environment& env, std::string_view query) -> expected
     return std::nullopt;
 }
 
-auto predicateQuerySymbols(Environment& env, std::string_view query)
-    -> expected<std::vector<QueryPredicateSymbol>, Error>
+/** Parse with the same name resolution as compile(), retaining the author's original spans. */
+static auto parseForInspection(Environment& env, std::string_view query) -> expected<ExprPtr, Error>
 {
     auto tokens = tokenize(query);
     TRY_EXPECTED(tokens);
-
-    // Preserve source spans and predicate structure for the caller's substitutions.
-    Parser parser(&env, *tokens, Parser::Mode::Strict);
+    Parser parser(&env, std::move(*tokens), Parser::Mode::Strict);
     setupParser(parser);
     parser.simplify = false;
     auto expression = parser.parse();
     TRY_EXPECTED(expression);
     if (!parser.match(Token::Type::NIL))
-        return unexpected<Error>(Error::ExpectedEOF,
-                                 "Unexpected input after search predicate");
+        return unexpected<Error>(Error::ExpectedEOF, "Unexpected input after expression");
+    return expression;
+}
 
+auto specializeQueryConstants(Environment& env, std::string_view query) -> expected<std::string, Error>
+{
+    auto expression = parseForInspection(env, query);
+    TRY_EXPECTED(expression);
+    std::vector<NamedConstantExpr const*> references;
+    auto collect = [&references](auto const& self, Expr const& expr) -> void {
+        if (auto bound = dynamic_cast<NamedConstantExpr const*>(&expr)) {
+            references.push_back(bound);
+            return;
+        }
+        for (size_t i = 0; i < expr.numChildren(); ++i)
+            self(self, *expr.childAt(i));
+    };
+    if (*expression)
+        collect(collect, **expression);
+    std::ranges::sort(references, {}, [](auto ref) { return ref->sourceLocation().offset; });
+    std::string result;
+    size_t cursor = 0;
+    for (auto reference : references) {
+        auto loc = reference->sourceLocation();
+        auto literal = reference->value().queryLiteral();
+        TRY_EXPECTED(literal);
+        result.append(query.substr(cursor, loc.offset - cursor));
+        result.append(*literal);
+        cursor = loc.offset + loc.size;
+    }
+    result.append(query.substr(cursor));
+    return result;
+}
+
+auto predicateQuerySymbols(Environment& env, std::string_view query)
+    -> expected<std::vector<QueryPredicateSymbol>, Error>
+{
+    auto expression = parseForInspection(env, query);
+    TRY_EXPECTED(expression);
     std::vector<QueryPredicateSymbol> result;
     std::function<void(Expr const&)> visit = [&](Expr const& expr) {
         if (auto name = schemaLookupName(expr); name && !name->starts_with("$")) {
