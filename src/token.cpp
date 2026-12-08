@@ -374,8 +374,8 @@ std::optional<Token> scanStringLiteral(Scanner& s, bool allowUnfinishedString)
 double decimalValue(std::string_view text)
 {
     double value = 0;
-    auto parsed = std::from_chars(text.data(), text.data() + text.size(), value);
-    if (parsed.ec != std::errc::result_out_of_range)
+    if (auto parsed = std::from_chars(text.data(), text.data() + text.size(), value);
+        parsed.ec != std::errc::result_out_of_range)
         return value;
     std::istringstream extreme{std::string(text)};
     extreme.imbue(std::locale::classic());
@@ -400,68 +400,67 @@ std::optional<Token> scanNumber(Scanner& s)
         return {};
     }
 
-    if (isdigit(s.at(0)) || (s.at(0) == '.' && isdigit(s.at(1))) || base > 10) {
-        int64_t n = 0;
-        bool overflow = false;
-        while (isdigit(s.at(0)) || (base == 16 && isxdigit(s.at(0)))) {
-            auto c = s.pop();
-            auto digit = isdigit(c) ? c - '0' : 10 + tolower(c) - 'a';
-            if (digit >= base) {
-                s.fail("Invalid digit for base");
-                return {};
-            }
-            if (n > (std::numeric_limits<int64_t>::max() - digit) / base)
-                overflow = true;
-            if (!overflow)
-                n = n * base + digit;
-        }
+    if (!isdigit(s.at(0)) && !(s.at(0) == '.' && isdigit(s.at(1))) && base != 16)
+        return {};
 
-        bool hasPoint = s.match(".", Scanner::Skip);
-        if (hasPoint && base != 10) {
-            s.fail("Decimal point is allowed for base 10 numbers only");
+    int64_t n = 0;
+    bool overflow = false;
+    while (isdigit(s.at(0)) || (base == 16 && isxdigit(s.at(0)))) {
+        auto c = s.pop();
+        auto digit = isdigit(c) ? c - '0' : 10 + tolower(c) - 'a';
+        if (digit >= base) {
+            s.fail("Invalid digit for base");
             return {};
         }
-        if (hasPoint) {
-            while (isdigit(s.at(0))) s.skip();
-        }
-        auto const mantissaEnd = s.pos();
-        bool nonzeroExponent = false;
-        if (tolower(s.at(0)) == 'e') {
-            s.skip();
-            if (s.at(0) == '+' || s.at(0) == '-') s.skip();
-            while (isdigit(s.at(0))) {
-                if (s.pop() != '0') nonzeroExponent = true;
-            }
-        }
-        bool floating = hasPoint || nonzeroExponent;
-        // An exponent on an integer historically ends this token immediately.
-        if ((hasPoint || !nonzeroExponent) && (isalpha(s.at(0)) || s.at(0) == '.')) {
-            s.fail("Unexpected non-digit character");
-            return {};
-        }
-        if (floating) {
-            auto spelling = s.orig_.substr(begin, s.pos() - begin);
-            if (base == 10)
-                return Token(Token::FLOAT, decimalValue(spelling), begin, s.pos());
-            // Binary whole numbers may also carry a decimal exponent.
-            auto suffix = s.orig_.substr(mantissaEnd, s.pos() - mantissaEnd);
-            double mantissa = static_cast<double>(n);
-            if (overflow) {
-                mantissa = 0;
-                for (auto bit : s.orig_.substr(begin + 2, mantissaEnd - begin - 2))
-                    mantissa = mantissa * 2 + (bit - '0');
-            }
-            return Token(Token::FLOAT, mantissa * decimalValue("1" + std::string(suffix)), begin, s.pos());
-        }
-
-        if (overflow) {
-            s.fail("Integer literal exceeds signed 64-bit range; use bitmask(value, '0x...') for full-width masks");
-            return {};
-        }
-        return Token(Token::INT, n, begin, s.pos());
+        if (n > (std::numeric_limits<int64_t>::max() - digit) / base)
+            overflow = true;
+        if (!overflow)
+            n = n * base + digit;
     }
 
-    return {};
+    bool hasPoint = s.match(".", Scanner::Skip);
+    if (hasPoint && base != 10) {
+        s.fail("Decimal point is allowed for base 10 numbers only");
+        return {};
+    }
+    if (hasPoint) {
+        while (isdigit(s.at(0))) s.skip();
+    }
+    auto const mantissaEnd = s.pos();
+    bool nonzeroExponent = false;
+    if (tolower(s.at(0)) == 'e') {
+        s.skip();
+        if (s.at(0) == '+' || s.at(0) == '-') s.skip();
+        while (isdigit(s.at(0))) {
+            if (s.pop() != '0') nonzeroExponent = true;
+        }
+    }
+    bool floating = hasPoint || nonzeroExponent;
+    // An exponent on an integer historically ends this token immediately.
+    if ((hasPoint || !nonzeroExponent) && (isalpha(s.at(0)) || s.at(0) == '.')) {
+        s.fail("Unexpected non-digit character");
+        return {};
+    }
+    if (floating) {
+        auto spelling = s.orig_.substr(begin, s.pos() - begin);
+        if (base == 10)
+            return Token(Token::FLOAT, decimalValue(spelling), begin, s.pos());
+        // Binary whole numbers may also carry a decimal exponent.
+        auto suffix = s.orig_.substr(mantissaEnd, s.pos() - mantissaEnd);
+        auto mantissa = static_cast<double>(n);
+        if (overflow) {
+            mantissa = 0;
+            for (auto bit : s.orig_.substr(begin + 2, mantissaEnd - begin - 2))
+                mantissa = mantissa * 2 + (bit - '0');
+        }
+        return Token(Token::FLOAT, mantissa * decimalValue("1" + std::string(suffix)), begin, s.pos());
+    }
+
+    if (overflow) {
+        s.fail("Integer literal exceeds signed 64-bit range; use bitmask(value, '0x...') for full-width masks");
+        return {};
+    }
+    return Token(Token::INT, n, begin, s.pos());
 }
 
 /** Match punctuation in table order; longer spellings must precede their prefixes. */

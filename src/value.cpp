@@ -59,17 +59,18 @@ auto Value::queryLiteral() const -> tl::expected<std::string, Error>
 {
     if (schemaType())
         return tl::unexpected<Error>(Error::InvalidType, "A query literal cannot retain a model schema type");
+    using enum ValueType;
     switch (type) {
-    case ValueType::Null: return "null"s;
-    case ValueType::Bool: return as<ValueType::Bool>() ? "true"s : "false"s;
-    case ValueType::Int: {
-        auto n = as<ValueType::Int>();
+    case Null: return "null"s;
+    case Bool: return as<Bool>() ? "true"s : "false"s;
+    case Int: {
+        auto n = as<Int>();
         if (n == std::numeric_limits<int64_t>::min())
             return "(-9223372036854775807 - 1)"s;
         return n < 0 ? fmt::format("({})", n) : fmt::format("{}", n);
     }
-    case ValueType::Float: {
-        auto n = as<ValueType::Float>();
+    case Float: {
+        auto n = as<Float>();
         if (!std::isfinite(n))
             return tl::unexpected<Error>(Error::InvalidType, "A query literal requires a finite number");
         auto str = fmt::format("{}", n);
@@ -77,8 +78,8 @@ auto Value::queryLiteral() const -> tl::expected<std::string, Error>
             str += ".0";
         return std::signbit(n) ? "(" + str + ")" : str;
     }
-    case ValueType::String: return quoteStringLiteral(stringView());
-    case ValueType::Bytes: return as<ValueType::Bytes>().toLiteral();
+    case String: return quoteStringLiteral(stringView());
+    case Bytes: return as<Bytes>().toLiteral();
     default: return tl::unexpected<Error>(Error::InvalidType, "This value has no SIMFIL source literal");
     }
 }

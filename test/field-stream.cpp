@@ -17,8 +17,7 @@ class ReadingPool final : public ModelPool
 public:
     using ModelPool::resolve;
     StringId const reading = strings()->emplace("reading").value();
-    [[nodiscard]] unsigned visits() const { return visits_; }
-    void resetVisits() { visits_ = 0; }
+    explicit ReadingPool(unsigned& visits) : visits_(visits) {}
 
     auto resolve(ModelNode const& node, ResolveFn const& cb) const -> tl::expected<void, Error> override
     {
@@ -29,7 +28,8 @@ public:
     }
 
 private:
-    mutable unsigned visits_ = 0;
+    // The test observes how far a callback ran before requesting an early stop.
+    unsigned& visits_;
 
     class Row final : public Object
     {
@@ -66,7 +66,8 @@ auto evaluate(Environment& env, ModelNode const& root, std::string_view query, D
 
 TEST_CASE("Virtual named fields yield ordered results without changing structural access", "[model.field-stream]")
 {
-    auto pool = std::make_shared<ReadingPool>();
+    unsigned visits = 0;
+    auto pool = std::make_shared<ReadingPool>(visits);
     auto root = pool->newObject();
     auto storage = pool->newObject();
     auto row = pool->resolve(ModelNodeAddress{ModelPool::FirstCustomColumnId, storage->addr().index()});
@@ -84,7 +85,7 @@ TEST_CASE("Virtual named fields yield ordered results without changing structura
             REQUIRE(values.size() == 1);
             CHECK(values.front().isa(ValueType::Null));
         }
-        CHECK(pool->visits() == 0);
+        CHECK(visits == 0);
         CHECK(env.warnings.empty());
         auto invalid = evaluate(env, *root, "row[true]");
         REQUIRE(invalid.size() == 1);
@@ -119,7 +120,7 @@ TEST_CASE("Virtual named fields yield ordered results without changing structura
             env.enableWildcardFieldPlans = plans;
             for (auto query : {"row.reading", "row[key]", "row['reading']", "*.reading", "**.reading"}) {
                 CAPTURE(plans, query);
-                pool->resetVisits();
+                visits = 0;
                 auto values = evaluate(env, *root, query);
                 REQUIRE(values.size() == 3);
                 for (auto const& value : values) {
@@ -132,7 +133,7 @@ TEST_CASE("Virtual named fields yield ordered results without changing structura
                 CHECK(values[0].schemaType().id() == inherited.id());
                 CHECK(values[1].schemaType().id() == explicitType.id());
                 CHECK(values[2].schemaType().id() == inherited.id());
-                CHECK(pool->visits() == 3);
+                CHECK(visits == 3);
             }
         }
         auto count = evaluate(env, *root, "count(row.reading == 0.02)");
@@ -156,7 +157,7 @@ TEST_CASE("Virtual named fields yield ordered results without changing structura
         CHECK(tree[2].as<ValueType::Float>() == 0.02);
         CHECK(tree[3].as<ValueType::Float>() == 0.0);
         CHECK(tree[4].as<ValueType::Float>() == 0.02);
-        CHECK(pool->visits() == 0);
+        CHECK(visits == 0);
     }
 
     SECTION("Ordinary objects keep first-match lookup and do not flatten arrays")
@@ -175,7 +176,7 @@ TEST_CASE("Virtual named fields yield ordered results without changing structura
         auto byLongKey = evaluate(env, *root, "ordinary[longKey]");
         REQUIRE(byLongKey.size() == 1);
         CHECK(byLongKey.front().as<ValueType::Float>() == 7.0);
-        CHECK(pool->visits() == 0);
+        CHECK(visits == 0);
     }
 
     SECTION("Overrides shadow the whole stream; unshadowed fields pass through overlay handles")
@@ -186,7 +187,7 @@ TEST_CASE("Virtual named fields yield ordered results without changing structura
         REQUIRE(values.size() == 3);
         CHECK(values[0].schemaType().id() == inherited.id());
         CHECK(values[1].schemaType().id() == explicitType.id());
-        CHECK(pool->visits() == 3);
+        CHECK(visits == 3);
         for (auto replacement : {Value::make(0.0), Value::null(), Value::field(readings)}) {
             overlay->set(pool->reading, replacement);
             auto shadowed = evaluate(env, *handle, "reading");
@@ -195,7 +196,7 @@ TEST_CASE("Virtual named fields yield ordered results without changing structura
         }
         overlay->set(pool->reading, Value::make(0.0).withSchemaType(explicitType));
         CHECK(overlay->get(pool->reading)->schemaType() == explicitType);
-        CHECK(pool->visits() == 3);
+        CHECK(visits == 3);
     }
 
     SECTION("A callback stop, budget or error stops the field provider immediately")
@@ -205,24 +206,24 @@ TEST_CASE("Virtual named fields yield ordered results without changing structura
             auto ast = compile(env, query, false);
             REQUIRE(ast);
             BoundExpression bound(SharedAST(std::move(*ast)), env);
-            pool->resetVisits();
+            visits = 0;
             auto stopped = bound.eval(*root, LambdaResultFn([](Context const&, Value const&) { return Result::Stop; }));
             REQUIRE(stopped);
             CHECK(stopped->reason == EvaluationSummary::Reason::ConsumerStopped);
-            CHECK(pool->visits() == 1);
-            pool->resetVisits();
+            CHECK(visits == 1);
+            visits = 0;
             auto limited = bound.eval(*root, LambdaResultFn([](Context const&, Value const&) { return Result::Continue; }),
                                       EvaluationOptions{.maxResults = 2});
             REQUIRE(limited);
             CHECK(limited->reason == EvaluationSummary::Reason::ResultLimit);
-            CHECK(pool->visits() == 2);
-            pool->resetVisits();
+            CHECK(visits == 2);
+            visits = 0;
             auto failed = bound.eval(*root, LambdaResultFn([](Context const&, Value const&) -> tl::expected<Result, Error> {
                 return tl::unexpected<Error>(Error::InvalidArguments, "reading rejected");
             }));
             REQUIRE_FALSE(failed);
             CHECK(failed.error().message == "reading rejected");
-            CHECK(pool->visits() == 1);
+            CHECK(visits == 1);
         }
     }
 
@@ -231,11 +232,11 @@ TEST_CASE("Virtual named fields yield ordered results without changing structura
         for (std::string_view field : {"row.reading", "row[key]", "*.reading", "**.reading"}) {
             CAPTURE(field);
             Diagnostics diag;
-            pool->resetVisits();
+            visits = 0;
             auto values = evaluate(env, *root, "any(" + std::string(field) + " == 0)", &diag);
             REQUIRE(values.size() == 1);
             CHECK(values.front().as<ValueType::Bool>());
-            CHECK(pool->visits() == 2);
+            CHECK(visits == 2);
             // A computed subscript diagnoses its key expression, not a fictitious static field.
             auto name = field == "row[key]" ? "key" : "reading";
             auto access = std::ranges::find(diag.fieldData_, name, &Diagnostics::FieldExprData::name);
@@ -255,7 +256,7 @@ TEST_CASE("Transported query constants follow SIMFIL name resolution", "[query.c
     Environment opts(Environment::WithNewStringCache);
     opts.constants.insert_or_assign("Road", Value::t());
     opts.constants.insert_or_assign("count", Value::make(int64_t{2}));
-    opts.constants.insert_or_assign("road-kind", Value::make(std::string("turn\\\"left")));
+    opts.constants.insert_or_assign("road-kind", Value::make(std::string(R"(turn\"left)")));
     auto expanded = specializeQueryConstants(opts,
         R"(ROAD and props.Road and count(values) == count and 'Road' != re"road" and road\-kind == name)");
     REQUIRE(expanded);

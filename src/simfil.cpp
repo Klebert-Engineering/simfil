@@ -1970,21 +1970,24 @@ static auto parseForInspection(Environment& env, std::string_view query) -> expe
     return expression;
 }
 
+/** Collect the original token for each identifier bound by the parser to an option. */
+static void collectNamedConstants(Expr const& expr, std::vector<NamedConstantExpr const*>& references)
+{
+    if (auto bound = dynamic_cast<NamedConstantExpr const*>(&expr)) {
+        references.push_back(bound);
+        return;
+    }
+    for (size_t i = 0; i < expr.numChildren(); ++i)
+        collectNamedConstants(*expr.childAt(i), references);
+}
+
 auto specializeQueryConstants(Environment& env, std::string_view query) -> expected<std::string, Error>
 {
     auto expression = parseForInspection(env, query);
     TRY_EXPECTED(expression);
     std::vector<NamedConstantExpr const*> references;
-    auto collect = [&references](auto const& self, Expr const& expr) -> void {
-        if (auto bound = dynamic_cast<NamedConstantExpr const*>(&expr)) {
-            references.push_back(bound);
-            return;
-        }
-        for (size_t i = 0; i < expr.numChildren(); ++i)
-            self(self, *expr.childAt(i));
-    };
     if (*expression)
-        collect(collect, **expression);
+        collectNamedConstants(**expression, references);
     std::ranges::sort(references, {}, [](auto ref) { return ref->sourceLocation().offset; });
     std::string result;
     size_t cursor = 0;
