@@ -379,7 +379,12 @@ double decimalValue(std::string_view text)
         return value;
     std::istringstream extreme{std::string(text)};
     extreme.imbue(std::locale::classic());
-    return (extreme >> value) ? value : std::numeric_limits<double>::infinity();
+    extreme >> value;
+    // libc++ sets failbit for both overflow and underflow. The extracted value
+    // still distinguishes a rounded zero from an overflow clamped to max().
+    if (value == std::numeric_limits<double>::max())
+        return std::numeric_limits<double>::infinity();
+    return value;
 }
 
 /** Recognize numeric literals, retaining signed overflow checks for whole numbers. */

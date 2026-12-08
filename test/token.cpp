@@ -77,6 +77,9 @@ TEST_CASE("Tokenize floats", "[token.float]") {
     REQUIRE(asFloat("0.01008") == 0.01008);
     REQUIRE(asFloat("1e309") == std::numeric_limits<double>::infinity());
     REQUIRE(asFloat("1e-999") == 0.);
+    REQUIRE(asFloat("2e-324") == 0.);
+    REQUIRE(asFloat("3e-324") == std::numeric_limits<double>::denorm_min());
+    REQUIRE(asFloat("1.7976931348623157e308") == std::numeric_limits<double>::max());
     REQUIRE(asFloat("1e-5") == 0.00001);
 }
 
