@@ -594,6 +594,7 @@ public:
      * Objects and arrays retain their original node and owner. For a primitive,
      * the caller provides the owner and scalar index used to resolve its schema.
      * For example, an overlay uses the field's StringId to recover its annotation.
+     * The node copies borrowed string bytes, so it can outlive the source text.
      * Undefined has its own node. Transient expression objects have no model
      * payload and use the same null representation as getScalar().
      */

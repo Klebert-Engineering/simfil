@@ -145,11 +145,17 @@ Call the visitor once per present reading, even for equal or zero values. Stop
 immediately if it returns false; an empty field completes without calling it.
 Delegate other names to the resolved node base implementation. If the parent
 publishes a schema, declare the field there so wildcard pruning can find it.
-The evaluator handles missing results, scalar schema provenance, diagnostics
-and consumer errors. An overlay forwards an unshadowed stream; an override replaces it
-entirely. Structural navigation, native copying and JSON export still use the
-ordinary node representation. Rebuild native consumers when adding this virtual
-to an existing binary installation; the serialized model format is unchanged.
+
+The evaluator handles scalar schema provenance, diagnostics and consumer errors.
+If the visitor receives no readings, `row.reading` yields `null` at runtime.
+A wildcard lookup such as `**.reading` skips each parent with no readings and
+yields a single `null` if the whole traversal finds none.
+
+An overlay forwards the readings for a field unless it overrides that name.
+A single override, including `null`, replaces the entire stream.
+Structural navigation, native copying and JSON export still use the ordinary
+node representation. Rebuild native consumers when adding this virtual to an
+existing binary installation; the serialized model format is unchanged.
 
 Run the `[model.field-stream]` tests for the provider contract. The hidden
 Release benchmark `[.perf.field-access]` measures named, computed and wildcard
