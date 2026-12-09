@@ -23,7 +23,8 @@ jobs:
     - name: Build
       run: |
         mkdir build
-        cmake . -B build -GNinja -DSIMFIL_FPIC=YES -DSIMFIL_SHARED=NO
+        cmake . -B build -GNinja -DSIMFIL_FPIC=YES -DSIMFIL_SHARED=NO \
+          -DCMAKE_CXX_FLAGS="-include $GITHUB_WORKSPACE/test/helgrind-pthread.h"
         cmake --build build
     - name: Run CTest
       working-directory: build/test
@@ -57,6 +58,29 @@ jobs:
       with:
         name: Callgrind Output
         path: build/test/callgrind.out.*
+
+  build-linux-libcxx:
+    # This version exercises decimal parsing without floating-point from_chars.
+    name: Linux libc++ 18
+    runs-on: ubuntu-24.04
+    env:
+      CC: clang-18
+      CXX: clang++-18
+      # libc++ 18's std::jthread, used by the concurrency tests, is experimental.
+      CXXFLAGS: -stdlib=libc++ -fexperimental-library
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        submodules: true
+    - name: Install dependencies
+      run: sudo apt-get update && sudo apt-get install -y clang-18 libc++-18-dev libc++abi-18-dev ninja-build
+    - name: Build tests
+      run: |
+        cmake -S . -B build -GNinja -DSIMFIL_FPIC=YES -DSIMFIL_SHARED=NO
+        cmake --build build --target test.simfil
+    - name: Run functional tests
+      working-directory: build/test
+      run: ./test.simfil --skip-benchmarks
 
   build-windows:
     name: Windows

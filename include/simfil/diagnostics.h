@@ -35,6 +35,7 @@ public:
     struct FieldExprData
     {
         SourceLocation location;
+        /** Each successful lookup counts once, even when the field yields several readings. */
         std::uint32_t hits = 0;
         std::uint32_t evaluations = 0;
         std::string name;

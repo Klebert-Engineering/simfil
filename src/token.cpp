@@ -5,6 +5,7 @@
 #include "src/expected.h"
 
 #include <cctype>
+#include <charconv>
 #include <cmath>
 #include <cstdint>
 #include <string_view>
@@ -13,6 +14,8 @@
 #include <unordered_map>
 #include <algorithm>
 #include <ostream>
+#include <sstream>
+#include <locale>
 #include <limits>
 
 namespace
@@ -32,6 +35,21 @@ namespace simfil
 {
 
 using namespace std::string_literals;
+
+auto quoteStringLiteral(std::string_view str) -> std::string
+{
+    std::string escaped = "\"";
+    escaped.reserve(str.size() + 2);
+
+    for (auto c : str) {
+        if (c == '"' || c == '\\')
+            escaped.push_back('\\');
+        escaped.push_back(c);
+    }
+
+    escaped.push_back('"');
+    return escaped;
+}
 
 auto Token::toString() const -> std::string
 {
@@ -348,50 +366,35 @@ std::optional<Token> scanStringLiteral(Scanner& s, bool allowUnfinishedString)
     return {};
 }
 
-/** Recognize numeric literals with checked integer accumulation and a parallel floating accumulator. */
+/** Convert an entire decimal mantissa and exponent in one rounding step.
+ * Serializing a finite double with a shortest decimal spelling must round-trip
+ * even at the ends of its range. Older libc++ releases implement from_chars
+ * only for integers. A classic-locale stream also handles decimal extremes.
+ */
+template<typename Number = double>
+Number decimalValue(std::string_view text)
+{
+    Number value{};
+    if constexpr (requires(const char* first, const char* last) { std::from_chars(first, last, value); }) {
+        if (std::from_chars(text.data(), text.data() + text.size(), value).ec == std::errc{})
+            return value;
+    }
+
+    std::istringstream input{std::string(text)};
+    input.imbue(std::locale::classic());
+    input >> value;
+    // libc++ sets failbit for both overflow and underflow. The extracted value
+    // still distinguishes a rounded zero from an overflow clamped to max().
+    if (input.fail() && value == std::numeric_limits<Number>::max())
+        return std::numeric_limits<Number>::infinity();
+    return value;
+}
+
+/** Recognize numeric literals, retaining signed overflow checks for whole numbers. */
 std::optional<Token> scanNumber(Scanner& s)
 {
     if (s.hasError())
         return {};
-
-    const auto chr2digit = [](const Scanner& s, int base, auto c)
-    {
-        if (c >= '0' && c <= '1')
-            return c - '0';
-        else if (base >= 10) {
-            if (c <= '9')
-                return c - '0';
-            if (base >= 16) {
-                if (c >= 'a' && c <= 'f')
-                    return 10 + c - 'a';
-                if (c >= 'A' && c <= 'F')
-                    return 10 + c - 'A';
-            }
-        }
-
-        s.fail("Invalid digit for base");
-        return 0;
-    };
-
-    const auto parseSciSuffix = [](Scanner& s)
-    {
-        if (tolower(s.at(0)) == 'e') {
-            s.pop();
-
-            const auto neg = s.match("-", Scanner::Skip);
-            double exp = 0;
-            while (isdigit(s.at(0))) {
-                exp *= 10.;
-                exp += s.pop() - '0';
-            }
-
-            if (neg)
-                return 1.0 / std::pow(10.0, exp);
-            return std::pow(10.0, exp);
-        }
-
-        return 1.0;
-    };
 
     const auto begin = s.pos();
     auto base = 10;
@@ -405,56 +408,69 @@ std::optional<Token> scanNumber(Scanner& s)
         return {};
     }
 
-    if (isdigit(s.at(0)) || (s.at(0) == '.' && isdigit(s.at(1))) || base > 10) {
-        int64_t n = 0;
-        double floating = 0;
-        bool overflow = false;
-        while (isdigit(s.at(0)) || (base > 10 && isxdigit(s.at(0)))) {
-            auto digit = chr2digit(s, base, s.pop());
-            floating = floating * base + digit;
-            // Keep scanning so large floating literals remain valid, but never overflow signed arithmetic.
-            if (n > (std::numeric_limits<int64_t>::max() - digit) / base)
-                overflow = true;
-            if (!overflow)
-                n = n * base + digit;
-        }
+    if (!isdigit(s.at(0)) && !(s.at(0) == '.' && isdigit(s.at(1))) && base != 16)
+        return {};
 
-        if (s.match(".", Scanner::Skip)) {
-            if (base != 10) {
-                s.fail("Decimal point is allowed for base 10 numbers only");
-                return {};
-            }
-
-            auto f = overflow ? floating : static_cast<double>(n);
-            for (auto i = 1; isdigit(s.at(0)); ++i) {
-                f += (s.pop() - '0') / std::pow(10, i);
-            }
-
-            f *= parseSciSuffix(s);
-            if (isalpha(s.at(0)) || s.at(0) == '.') {
-                s.fail("Unexpected non-digit character");
-                return {};
-            }
-
-            return Token(Token::FLOAT, f, begin, s.pos());
-        }
-
-        /* SCI notation results in float if exponent != 0 (=1) */
-        if (auto sci = parseSciSuffix(s); sci != 1)
-            return Token(Token::FLOAT, (overflow ? floating : static_cast<double>(n)) * sci, begin, s.pos());
-        if (isalpha(s.at(0)) || s.at(0) == '.') {
-            s.fail("Unexpected non-digit character");
+    int64_t n = 0;
+    bool overflow = false;
+    while (isdigit(s.at(0)) || (base == 16 && isxdigit(s.at(0)))) {
+        auto c = s.pop();
+        auto digit = isdigit(c) ? c - '0' : 10 + tolower(c) - 'a';
+        if (digit >= base) {
+            s.fail("Invalid digit for base");
             return {};
         }
-
-        if (overflow) {
-            s.fail("Integer literal exceeds signed 64-bit range; use bitmask(value, '0x...') for full-width masks");
-            return {};
-        }
-        return Token(Token::INT, n, begin, s.pos());
+        if (n > (std::numeric_limits<int64_t>::max() - digit) / base)
+            overflow = true;
+        if (!overflow)
+            n = n * base + digit;
     }
 
-    return {};
+    bool hasPoint = s.match(".", Scanner::Skip);
+    if (hasPoint && base != 10) {
+        s.fail("Decimal point is allowed for base 10 numbers only");
+        return {};
+    }
+    if (hasPoint) {
+        while (isdigit(s.at(0))) s.skip();
+    }
+    auto const mantissaEnd = s.pos();
+    bool nonzeroExponent = false;
+    if (tolower(s.at(0)) == 'e') {
+        s.skip();
+        if (s.at(0) == '+' || s.at(0) == '-') s.skip();
+        while (isdigit(s.at(0))) {
+            if (s.pop() != '0') nonzeroExponent = true;
+        }
+    }
+    bool floating = hasPoint || nonzeroExponent;
+    // An exponent on an integer historically ends this token immediately.
+    if ((hasPoint || !nonzeroExponent) && (isalpha(s.at(0)) || s.at(0) == '.')) {
+        s.fail("Unexpected non-digit character");
+        return {};
+    }
+    if (floating) {
+        if (base == 10) {
+            // An empty or zero exponent leaves the mantissa unchanged.
+            auto end = nonzeroExponent ? s.pos() : mantissaEnd;
+            return Token(Token::FLOAT, decimalValue(s.orig_.substr(begin, end - begin)), begin, s.pos());
+        }
+        // Binary whole numbers may also carry a decimal exponent.
+        auto suffix = s.orig_.substr(mantissaEnd, s.pos() - mantissaEnd);
+        auto mantissa = static_cast<double>(n);
+        if (overflow) {
+            mantissa = 0;
+            for (auto bit : s.orig_.substr(begin + 2, mantissaEnd - begin - 2))
+                mantissa = mantissa * 2 + (bit - '0');
+        }
+        return Token(Token::FLOAT, mantissa * decimalValue("1" + std::string(suffix)), begin, s.pos());
+    }
+
+    if (overflow) {
+        s.fail("Integer literal exceeds signed 64-bit range; use bitmask(value, '0x...') for full-width masks");
+        return {};
+    }
+    return Token(Token::INT, n, begin, s.pos());
 }
 
 /** Match punctuation in table order; longer spellings must precede their prefixes. */

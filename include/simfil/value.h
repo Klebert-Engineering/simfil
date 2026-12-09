@@ -341,6 +341,9 @@ public:
     /** Return this value's exact retained type, including intrinsic mask identity. */
     auto schemaType() const -> SchemaType;
 
+    /** Return a SIMFIL source literal for a plain scalar, retaining its type on reparse. */
+    [[nodiscard]] auto queryLiteral() const -> tl::expected<std::string, Error>;
+
     /** Resolve a symbolic literal from this value's exact type, never from its raw numeric code. */
     auto namedValue(std::string_view name) const -> tl::expected<Value, Error>;
 
@@ -585,6 +588,17 @@ public:
     {
         return std::get_if<ModelNode::Ptr>(&value);
     }
+
+    /**
+     * Expose an evaluation result through the model's structural read API.
+     * Objects and arrays retain their original node and owner. For a primitive,
+     * the caller provides the owner and scalar index used to resolve its schema.
+     * For example, an overlay uses the field's StringId to recover its annotation.
+     * The node copies borrowed string bytes, so it can outlive the source text.
+     * Undefined has its own node. Transient expression objects have no model
+     * payload and use the same null representation as getScalar().
+     */
+    [[nodiscard]] auto toModelNode(ModelConstPtr const& owner, uint32_t scalarIndex) const -> ModelNode::Ptr;
 
     ModelNode const* node() const noexcept
     {
