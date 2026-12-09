@@ -87,6 +87,16 @@ bool ModelNode::iterate(const IterCallback& cb) const {
     return result;
 }
 
+bool ModelNode::iterateField(StringId const& field, IterCallback const& cb) const
+{
+    bool complete = true;
+    if (model_)
+        model_->resolve(*this, Model::Lambda([&](auto const& resolved) {
+            complete = resolved.iterateField(field, cb);
+        }));
+    return complete;
+}
+
 #if defined(SIMFIL_WITH_MODEL_JSON)
 nlohmann::json ModelNode::toJson() const
 {
@@ -203,6 +213,12 @@ ValueType ModelNodeBase::type() const
 ModelNode::Ptr ModelNodeBase::get(const StringId&) const
 {
     return nullptr;
+}
+
+bool ModelNodeBase::iterateField(StringId const& field, IterCallback const& cb) const
+{
+    auto child = get(field);
+    return !child || cb(*child);
 }
 
 ModelNode::Ptr ModelNodeBase::at(int64_t) const

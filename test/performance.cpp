@@ -136,6 +136,40 @@ static auto joined_result(const ModelPoolPtr& model, std::string_view query)
     return vals;
 }
 
+TEST_CASE("Ordinary object and array field access", "[.perf.field-access]")
+{
+    if (RUNNING_ON_VALGRIND)
+        SKIP("Skipping benchmarks when running under valgrind");
+    auto model = std::make_shared<ModelPool>();
+    constexpr int64_t rows = 2048;
+    auto root = model->newArray(rows);
+    for (int64_t i = 0; i < rows; ++i) {
+        auto object = model->newObject(3);
+        auto values = model->newArray(1);
+        values->append(i);
+        REQUIRE(object->addField("values", values));
+        REQUIRE(object->addField("reading", i));
+        REQUIRE(object->addField("key", "reading"));
+        root->append(object);
+    }
+
+    Environment env(model->strings());
+    // Measure evaluation, not compilation. The last query uses only positional
+    // access: column zero of each object is an array containing the same value.
+    for (auto query : {"count(*.(reading >= 0))", "count(*.(_[key] >= 0))",
+                       "count(*.values[0] >= 0)", "count(*.reading >= 0)",
+                       "count(**.reading >= 0)", "count(*.(_[0][0] >= 0))"}) {
+        auto ast = compile(env, query, false);
+        REQUIRE(ast);
+        BoundExpression bound(SharedAST(std::move(*ast)), env);
+        auto result = bound.eval(*root);
+        REQUIRE(result);
+        REQUIRE(result->size() == 1);
+        REQUIRE(result->front().as<ValueType::Int>() == rows);
+        BENCHMARK(query) { return bound.eval(*root); };
+    }
+}
+
 TEST_CASE("Big model query performance", "[perf.big-model-benchmark]") {
     if (RUNNING_ON_VALGRIND) {  // NOLINT
         SKIP("Skipping benchmarks when running under valgrind");

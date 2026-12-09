@@ -56,15 +56,21 @@ auto OverlayNode::set(StringId const& key, Value const& child) -> void
 [[nodiscard]] ModelNode::Ptr OverlayNode::get(const StringId& key) const
 {
     auto iter = model().overlayChildren_.find(key);
-    if (iter != model().overlayChildren_.end()) {
-        if (iter->second.nodePtr())
-            return *iter->second.nodePtr();
-        if (iter->second.type == ValueType::Undef)
-            return ModelNode::Ptr::make(model_, ModelNodeAddress{Model::Undefined});
-        return ModelNode::Ptr::make(model_, ModelNodeAddress{Model::Scalar, key}, iter->second.getScalar());
-    }
+    if (iter != model().overlayChildren_.end())
+        return iter->second.toModelNode(model_, key);
     auto wrapped = model().value_.node();
     return wrapped ? wrapped->get(key) : ModelNode::Ptr{};
+}
+
+bool OverlayNode::iterateField(StringId const& key, IterCallback const& cb) const
+{
+    auto iter = model().overlayChildren_.find(key);
+    if (iter != model().overlayChildren_.end()) {
+        auto child = iter->second.toModelNode(model_, key);
+        return !child || cb(*child);
+    }
+    auto wrapped = model().value_.node();
+    return !wrapped || wrapped->iterateField(key, cb);
 }
 
 [[nodiscard]] ModelNode::Ptr OverlayNode::at(int64_t i) const

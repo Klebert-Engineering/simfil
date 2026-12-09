@@ -236,6 +236,13 @@ protected:
     const Value value_;
 };
 
+/** A constant resolved by the parser from the environment, with its original identifier span. */
+class NamedConstantExpr final : public ConstExpr
+{
+public:
+    using ConstExpr::ConstExpr;
+};
+
 /** Evaluate container and index streams against the same input, selecting each resulting pair. */
 class SubscriptExpr : public Expr
 {

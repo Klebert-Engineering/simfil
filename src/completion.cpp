@@ -80,26 +80,10 @@ auto escapeKey(std::string_view str)
     return escaped;
 }
 
-/// Escape a string value as a SIMFIL string literal completion.
-auto escapeStringLiteral(std::string_view str)
-{
-    std::string escaped = "\"";
-    escaped.reserve(str.size() + 2);
-
-    for (auto c : str) {
-        if (c == '"' || c == '\\')
-            escaped.push_back('\\');
-        escaped.push_back(c);
-    }
-
-    escaped.push_back('"');
-    return escaped;
-}
-
 /// Return the text that should be inserted for an enum-like string symbol.
 auto enumSymbolCompletionText(std::string_view str)
 {
-    return escapeStringLiteral(str);
+    return simfil::quoteStringLiteral(str);
 }
 
 /// Add one field completion candidate if it matches the current prefix.
@@ -267,7 +251,7 @@ auto completeWords(
                 // which also prevents datasource string-pool duplicates.
                 continue;
             }
-            comp.add(escapeStringLiteral(str), loc, simfil::CompletionCandidate::Type::CONSTANT);
+            comp.add(simfil::quoteStringLiteral(str), loc, simfil::CompletionCandidate::Type::CONSTANT);
         }
     }
 
@@ -400,7 +384,7 @@ void Completion::suggestType(Context& ctx, const std::vector<TypeId>& input,
             // Reuse field candidates for precedence instead of building a second
             // complete field-name set on every keystroke.
             if (text && startsWith(*text, prefix, caseSensitive) && !isKnownField(*text))
-                add(escapeStringLiteral(*text), location, CompletionCandidate::Type::CONSTANT);
+                add(simfil::quoteStringLiteral(*text), location, CompletionCandidate::Type::CONSTANT);
         }
         schema.forEachEnumValue([&](SchemaType::EnumValue const& literal) {
             if (!visitType(ctx) || size() >= limit)
@@ -410,7 +394,7 @@ void Completion::suggestType(Context& ctx, const std::vector<TypeId>& input,
             if (isKnownField(text))
                 return;
             if (startsWith(text, prefix, caseSensitive))
-                add(value.isa(ValueType::String) ? escapeStringLiteral(text) : text,
+                add(value.isa(ValueType::String) ? simfil::quoteStringLiteral(text) : text,
                     location, CompletionCandidate::Type::CONSTANT);
         });
         schema.forEachNamedValue([&](SchemaType::NamedValue const& value) {
@@ -419,7 +403,7 @@ void Completion::suggestType(Context& ctx, const std::vector<TypeId>& input,
             // Completing inside quotes must not turn a numeric symbol into a string-valued comparison.
             if (literalsOnly) {
                 if (auto text = std::get_if<std::string_view>(&value.value); text && startsWith(*text, prefix, caseSensitive))
-                    add(escapeStringLiteral(*text), location, CompletionCandidate::Type::CONSTANT);
+                    add(simfil::quoteStringLiteral(*text), location, CompletionCandidate::Type::CONSTANT);
             }
             else if (!needsEscaping(value.name) && startsWith(value.name, prefix, caseSensitive))
                 add(std::string(value.name),
@@ -510,7 +494,7 @@ auto Completion::walkType(Context& ctx, const Expr& expression, const std::vecto
                             return;
                         auto name = rootSchema_.pool()->dictionary().resolve(field);
                         if (name && startsWith(*name, key->prefix_, smartCase))
-                            add(escapeStringLiteral(*name), key->sourceLocation(), CompletionCandidate::Type::FIELD);
+                            add(simfil::quoteStringLiteral(*name), key->sourceLocation(), CompletionCandidate::Type::FIELD);
                     });
             return {NoTypeId};
         }
@@ -596,7 +580,7 @@ auto Completion::walkType(Context& ctx, const Expr& expression, const std::vecto
                     schema.forEachNamedValue([&](auto const& value) {
                         if (visitType(ctx) && size() < limit && value.role == SchemaType::NamedValue::Role::Flag &&
                             !value.removed && startsWith(value.name, *prefix, sensitive))
-                            add(escapeStringLiteral(value.name), call->args_[1]->sourceLocation(), CompletionCandidate::Type::CONSTANT);
+                            add(simfil::quoteStringLiteral(value.name), call->args_[1]->sourceLocation(), CompletionCandidate::Type::CONSTANT);
                     });
         }
         return {NoTypeId};

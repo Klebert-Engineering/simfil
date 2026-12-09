@@ -204,6 +204,15 @@ auto referencedSchemaPaths(Environment& env, const AST& ast, SchemaType rootSche
 auto standaloneQuerySymbol(Environment& env, std::string_view query) -> tl::expected<std::optional<std::string>, Error>;
 
 /**
+ * Replace identifiers that the ordinary parser binds to environment constants
+ * with their SIMFIL literals. This lets independent environments contribute
+ * predicates to a single query without sharing their option names. Qualified
+ * fields, function names and authored literals retain their original spelling.
+ * The parser runs without evaluation. Unsupported literal values produce an error.
+ */
+auto specializeQueryConstants(Environment& env, std::string_view query) -> tl::expected<std::string, Error>;
+
+/**
  * A bare or quoted symbol used as a predicate, not as a comparison operand.
  * Locations refer to the original, unsimplified input so a consumer can bind
  * its meaning before any(...) or boolean composition changes its AST role.
