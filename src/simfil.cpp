@@ -235,6 +235,12 @@ static auto expressionForSchemaPathAlternatives(
     return std::make_unique<PathAlternativesExpr>(std::move(alternatives), location);
 }
 
+/** A positive index hit proves membership without enumerating every path to the field. */
+static auto hasSchemaField(SchemaType const& root, StringId field) -> bool
+{
+    return std::ranges::binary_search(root.nestedFields(), field) || !root.fieldPaths(field).empty();
+}
+
 /**
  * Rewrite a single field/enum query by using schema metadata as source of truth.
  */
@@ -264,9 +270,7 @@ static auto rewriteStandaloneNameBySchema(
             return enumPathExpression(rootSchema, symbolEqualityPaths, std::move(*name), expr->sourceLocation());
     }
 
-    auto fieldPaths = rootSchema.fieldPaths(*stringId);
-    const bool knownField = root && std::ranges::binary_search(root.nestedFields(), *stringId);
-    if (!fieldPaths.empty() || knownField)
+    if (hasSchemaField(rootSchema, *stringId))
         return std::make_unique<WildcardFieldExpr>(true, std::move(*name), expr->sourceLocation());
 
     bool namedComplete = true;
@@ -322,11 +326,9 @@ static auto rewriteOperandShorthandBySchema(
             if (!name)
                 continue;
             auto field = stringIdForSchemaLookup(rootSchema, *name);
-            auto root = rootSchema;
             // Real fields and model-specific scalar aliases retain their existing precedence.
-            if (!field || !root || !rootSchema.fieldPaths(*field).empty() ||
-                !root.scalarFieldPathsForSymbol(*field).empty() ||
-                std::ranges::binary_search(root.nestedFields(), *field))
+            if (!field || hasSchemaField(rootSchema, *field) ||
+                !rootSchema.scalarFieldPathsForSymbol(*field).empty())
                 continue;
             if (rootSchema.namedValuePaths(*name).empty())
                 continue;
@@ -362,12 +364,9 @@ static auto rewriteOperandShorthandBySchema(
                         }
                     }
 
-                    auto enumPaths = rootSchema.enumSymbolPaths(*stringId);
-                    const bool knownEnum = std::ranges::binary_search(root.nestedEnumSymbols(), *stringId);
-                    if (!enumPaths.empty() || knownEnum) {
-                        auto fieldPaths = rootSchema.fieldPaths(*stringId);
-                        if (!fieldPaths.empty()
-                            || std::ranges::binary_search(root.nestedFields(), *stringId)) {
+                    if (std::ranges::binary_search(root.nestedEnumSymbols(), *stringId) ||
+                        !root.enumSymbolPaths(*stringId).empty()) {
+                        if (hasSchemaField(root, *stringId)) {
                             return expr;
                         }
 
