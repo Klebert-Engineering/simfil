@@ -298,7 +298,7 @@ struct ModelNode
     virtual ~ModelNode() = default;
 
     /**
-     * Synchronous traversal of resolved children. Return false to stop; the
+     * Synchronous traversal of child nodes. Return false to stop; the
      * referenced wrapper is valid only during the callback. Retain a model_ptr
      * copy when a child must outlive that call.
      */
@@ -317,6 +317,18 @@ struct ModelNode
 
     /** Return true on complete traversal, false when a callback requests a stop. */
     virtual bool iterate(IterCallback const& cb) const; // NOLINT (allow discard)
+
+    /**
+     * Visit the results of one named query lookup. By default get(field)
+     * supplies zero or one child; an array is one result, not a result stream.
+     * A virtual field may yield several children in source order, including
+     * equal values. Yield nothing for a missing field. Stop as soon as cb
+     * returns false and propagate that false; otherwise return true.
+     *
+     * Child views are borrowed for the synchronous call. This hook does not
+     * change structural access through get(), at(), iterate() or JSON export.
+     */
+    virtual bool iterateField(StringId const& field, IterCallback const& cb) const;
 
     /// Iterator Support
     /// * `fieldNames()`: Returns range object which supports `for(StringId const& f: node.fieldNames())`
@@ -443,6 +455,7 @@ struct ModelNodeBase : public ModelNode
     [[nodiscard]] ScalarValueType value() const override;
     [[nodiscard]] ValueType type() const override;
     [[nodiscard]] ModelNode::Ptr get(const StringId&) const override;
+    bool iterateField(StringId const& field, IterCallback const& cb) const override;
     [[nodiscard]] ModelNode::Ptr at(int64_t) const override;
     [[nodiscard]] StringId keyAt(int64_t) const override;
     [[nodiscard]] TypeId schema() const override;

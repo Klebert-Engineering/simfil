@@ -230,6 +230,13 @@ distinguishes missing/`null` numeric speed from an explicit numeric zero, while 
 also matches an explicit `false` flag. Use an explicit `null` comparison when `false` must
 count as present data. Direct missing-field access returns `null`.
 
+A model can expose several readings under one virtual field. If `row.reading`
+yields `0.02`, `0`, `0.02`, then `row.reading == 0` yields `false`, `true`,
+`false` in that order. A string subscript such as `row[key]` (with `key` equal
+to `"reading"`) and a wildcard lookup such as `**.reading` see the same readings.
+Ordinary array-valued fields still return **one array**; use `row.values.*` to
+select its elements.
+
 Functions can return values of types other than the ones mentioned. See [Functions][simfil-functions] for details.
 
 ### Named Values And Bitmasks
@@ -281,7 +288,7 @@ keywords: [operators, comparisons, length, arithmetic, boolean]
 |---------------------|---------------------------------------------------------------------------------------------------------|
 | `[ a ]`             | Array/Object subscript, index expression can be of type `int` or `string`.                              |
 | `{ a }`             | Sub-Query (inside sub-query `_`  represents the value the query is applied to).                         |
-| `. b` or `a . b`    | Direct field access; returns the value of field `b` or `null`.                                          |
+| `. b` or `a . b`    | Direct field access; yields the value(s) of field `b`, or `null` if missing.                             |
 | `a as b`            | Cast a to type b (one of `bool`, `int`, `float`, `string` or `bytes`).                                  |
 | `a ?`               | Get boolean value of `a` (see ##Types).                                                                 |
 | `a ...`             | Unpacks `a` to a list of values (see function `range` under [Functions][simfil-functions] for example)        |

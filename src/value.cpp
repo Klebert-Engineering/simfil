@@ -1,7 +1,10 @@
 #include "simfil/value.h"
+#include "simfil/token.h"
 #include "simfil/model/model.h"
 #include "simfil/model/schema-pool.h"
 #include <fmt/format.h>
+#include <cmath>
+#include <limits>
 
 namespace simfil
 {
@@ -33,6 +36,52 @@ auto Value::schemaType() const -> SchemaType
     if (auto source = node())
         return source->schemaType();
     return {};
+}
+
+auto Value::toModelNode(ModelConstPtr const& owner, uint32_t scalarIndex) const -> ModelNode::Ptr
+{
+    if (auto existing = nodePtr())
+        return *existing;
+    if (!owner)
+        throw std::invalid_argument("A scalar or undefined node needs an owning model");
+    if (type == ValueType::Undef)
+        return ModelNode::Ptr::make(owner, ModelNodeAddress{Model::Undefined});
+    if (!ModelNodeAddress::checkIndex(scalarIndex))
+        throw std::out_of_range("Scalar index exceeds the model node address range");
+
+    auto payload = getScalar();
+    if (auto borrowed = std::get_if<std::string_view>(&payload))
+        payload = std::string(*borrowed);
+    return ModelNode::Ptr::make(owner, ModelNodeAddress{Model::Scalar, scalarIndex}, std::move(payload));
+}
+
+auto Value::queryLiteral() const -> tl::expected<std::string, Error>
+{
+    if (schemaType())
+        return tl::unexpected<Error>(Error::InvalidType, "A query literal cannot retain a model schema type");
+    using enum ValueType;
+    switch (type) {
+    case Null: return "null"s;
+    case Bool: return as<Bool>() ? "true"s : "false"s;
+    case Int: {
+        auto n = as<Int>();
+        if (n == std::numeric_limits<int64_t>::min())
+            return "(-9223372036854775807 - 1)"s;
+        return n < 0 ? fmt::format("({})", n) : fmt::format("{}", n);
+    }
+    case Float: {
+        auto n = as<Float>();
+        if (!std::isfinite(n))
+            return tl::unexpected<Error>(Error::InvalidType, "A query literal requires a finite number");
+        auto str = fmt::format("{}", n);
+        if (str.find_first_of(".eE") == std::string::npos)
+            str += ".0";
+        return std::signbit(n) ? "(" + str + ")" : str;
+    }
+    case String: return quoteStringLiteral(stringView());
+    case Bytes: return as<Bytes>().toLiteral();
+    default: return tl::unexpected<Error>(Error::InvalidType, "This value has no SIMFIL source literal");
+    }
 }
 
 auto Value::withSchemaType(SchemaType typeRef) const -> Value

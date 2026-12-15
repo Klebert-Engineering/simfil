@@ -12,6 +12,27 @@
 using namespace simfil;
 using namespace std::string_literals;
 
+TEST_CASE("A Value can be read as a model node with a stable owner", "[value.model-node]")
+{
+    auto pool = std::make_shared<ModelPool>();
+    auto other = std::make_shared<ModelPool>();
+    auto object = pool->newObject();
+    auto retained = Value::field(object).toModelNode(other, 7);
+    CHECK(retained->owningModel() == pool);
+    CHECK(retained->addr() == object->addr());
+
+    std::string text = "original";
+    auto scalar = Value::strref(text).toModelNode(other, 7);
+    text.assign("replaced");
+    CHECK(scalar->owningModel() == other);
+    CHECK(scalar->addr().index() == 7);
+    CHECK(Value::field(scalar).as<ValueType::String>() == "original");
+    CHECK(Value::undef().toModelNode(other, 0)->type() == ValueType::Undef);
+    CHECK(Value::null().toModelNode(other, 0)->type() == ValueType::Null);
+    CHECK_THROWS_AS(Value::null().toModelNode({}, 0), std::invalid_argument);
+    CHECK_THROWS_AS(Value::null().toModelNode(other, 0x1000000), std::out_of_range);
+}
+
 TEST_CASE("Value Constructors", "[value.value-constructor]") {
     SECTION("Boolean") {
         auto trueVal = Value::t();

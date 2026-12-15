@@ -42,6 +42,8 @@ public:
     [[nodiscard]] ScalarValueType value() const override;
     [[nodiscard]] ValueType type() const override;
     [[nodiscard]] ModelNode::Ptr get(const StringId& key) const override;
+    /** An override shadows the entire wrapped field stream, even when it is a null value. */
+    bool iterateField(StringId const& key, IterCallback const& cb) const override;
     [[nodiscard]] ModelNode::Ptr at(int64_t i) const override;
     [[nodiscard]] StringId keyAt(int64_t i) const override;
     [[nodiscard]] uint32_t size() const override;

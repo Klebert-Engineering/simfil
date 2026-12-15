@@ -104,6 +104,9 @@ struct Token
 
 std::ostream& operator<<(std::ostream&, const Token&);
 
+/** Quote string bytes for use as a SIMFIL literal, including embedded quotes and backslashes. */
+auto quoteStringLiteral(std::string_view text) -> std::string;
+
 /**
  * Split an expression into tokens. Completion may accept an unfinished final
  * string literal; normal compilation keeps strict quote/escape validation.
